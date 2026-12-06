@@ -1,0 +1,216 @@
+import { Router } from "express";
+import { requireAuth } from "../middleware/auth.js";
+import { assertKnowledgeConfig, config } from "../config.js";
+import { chunkDocument } from "../knowledge/chunk.js";
+import { log } from "../knowledge/log.js";
+import {
+  deleteDocumentVectors,
+  upsertDocumentChunks,
+} from "../knowledge/pinecone.js";
+import { retrieveRelevantChunks, buildSearchQueries } from "../knowledge/retrieve.js";
+import {
+  alternativeQueries,
+  answerFromDocuments,
+  answerGeneral,
+  rewriteQuery,
+  wantsWebSearch,
+} from "../knowledge/llm.js";
+
+const router = Router();
+
+router.use(requireAuth);
+
+function normalizeClientChunks(chunks) {
+  return chunks
+    .map((chunk, i) => ({
+      index: Number.isFinite(Number(chunk.index)) ? Number(chunk.index) : i,
+      text: String(chunk.text || "").trim(),
+      page: Number.isFinite(Number(chunk.page)) ? Number(chunk.page) : null,
+      sectionHeading: String(chunk.sectionHeading || chunk.section || "").trim(),
+      tokenCount: Number(chunk.tokenCount) || undefined,
+    }))
+    .filter((chunk) => chunk.text.length > 0);
+}
+
+router.post("/upsert", async (req, res) => {
+  try {
+    assertKnowledgeConfig();
+    const { companyId, documentId, fileName, chunks, text, uploadedAt, previousChunkCount } = req.body || {};
+
+    if (!companyId || !documentId || !fileName) {
+      return res.status(400).json({ error: "companyId, documentId, and fileName are required." });
+    }
+
+    const source = String(text || "").trim();
+    let prepared;
+    if (source.length >= 20) {
+      prepared = chunkDocument(source, {
+        chunkTokens: config.chunkTokens,
+        overlapTokens: config.chunkOverlapTokens,
+        minChunkTokens: config.chunkMinTokens,
+      });
+      log("chunk", {
+        documentId,
+        chars: source.length,
+        chunks: prepared.chunks.length,
+        coverage: Number(prepared.coverage.toFixed(3)),
+        paragraphs: prepared.paragraphs,
+      });
+      if (prepared.paragraphs > 0 && prepared.coverage < 0.9) {
+        return res.status(422).json({
+          error: "Chunk coverage is incomplete. The document was not indexed.",
+          coverage: prepared.coverage,
+          missing: prepared.missing,
+        });
+      }
+    } else if (Array.isArray(chunks) && chunks.length) {
+      const normalized = normalizeClientChunks(chunks);
+      prepared = {
+        chunks: normalized.map((chunk, index) => ({ ...chunk, index })),
+        coverage: 1,
+        missing: [],
+        paragraphs: 0,
+      };
+    } else {
+      return res.status(400).json({ error: "text or chunks are required." });
+    }
+
+    if (!prepared.chunks.length) {
+      return res.status(400).json({ error: "No readable chunks to index." });
+    }
+
+    const indexed = await upsertDocumentChunks({
+      companyId: String(companyId),
+      documentId: String(documentId),
+      fileName: String(fileName),
+      uploadedAt: String(uploadedAt || new Date().toISOString()),
+      previousChunkCount: Math.max(Number(previousChunkCount) || 0, prepared.chunks.length),
+      chunks: prepared.chunks,
+    });
+
+    if ((indexed.verified || 0) < prepared.chunks.length && indexed.verification === "partial") {
+      return res.status(502).json({
+        error: `Only ${indexed.verified} of ${prepared.chunks.length} chunks were verified. The document was not marked ready.`,
+        ...indexed,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      upserted: indexed.upserted,
+      verified: indexed.verification === "sampled" ? prepared.chunks.length : indexed.verified,
+      verification: indexed.verification,
+      documentId,
+      companyId,
+      userId: req.user.id,
+      coverage: prepared.coverage,
+      chunkCount: prepared.chunks.length,
+      chunks: prepared.chunks.map((chunk) => ({
+        index: chunk.index,
+        text: chunk.text,
+        page: chunk.page ?? null,
+        sectionHeading: chunk.sectionHeading || "",
+        tokenCount: chunk.tokenCount,
+      })),
+    });
+  } catch (err) {
+    console.error("[knowledge:upsert]", err instanceof Error ? err.message : err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : "Upsert failed.",
+    });
+  }
+});
+
+router.post("/ask", async (req, res) => {
+  try {
+    assertKnowledgeConfig();
+    const { companyId, question, history, documentId } = req.body || {};
+    const q = String(question || "").trim();
+    if (!companyId) return res.status(400).json({ error: "companyId is required." });
+    if (!q) return res.status(400).json({ error: "question is required." });
+
+    const hist = Array.isArray(history) ? history : [];
+    const focus = String(documentId || "").trim();
+    const searchQuery = await rewriteQuery(q, hist);
+    let queries = buildSearchQueries(q, searchQuery);
+
+    const retrieveOptions = {
+      accessToken: req.accessToken,
+      documentId: focus,
+    };
+
+    let pack = await retrieveRelevantChunks(String(companyId), q, queries, retrieveOptions);
+    let retried = false;
+    if (!pack.evidence.sufficient) {
+      const extra = await alternativeQueries(q, searchQuery);
+      if (extra.length) {
+        retried = true;
+        queries = [...queries, ...extra];
+        pack = await retrieveRelevantChunks(String(companyId), q, queries, retrieveOptions);
+      }
+    }
+
+    if (pack.evidence.sufficient && pack.context.length) {
+      const grounded = await answerFromDocuments(q, pack.context, hist);
+      if (grounded.found) {
+        const sources = pack.primary.slice(0, 5).map((hit) => ({
+          docName: hit.docName,
+          snippet: hit.text.slice(0, 180),
+          score: Number((hit.rerankScore || hit.score || 0).toFixed(4)),
+          page: hit.page ?? null,
+          sectionHeading: hit.sectionHeading || "",
+        }));
+        return res.json({
+          mode: "knowledge",
+          answer: grounded.answer,
+          rewrittenQuery: searchQuery,
+          retried,
+          sources,
+          externalSources: [],
+          webSearch: false,
+          confidence: pack.evidence.confidence,
+        });
+      }
+      log("ask", { event: "grounded_rejected_after_retrieval", retried, confidence: pack.evidence.confidence });
+    }
+
+    const general = await answerGeneral(q, hist, { web: wantsWebSearch(q) });
+    return res.json({
+      mode: "general",
+      answer: general.answer,
+      rewrittenQuery: searchQuery,
+      retried,
+      sources: [],
+      externalSources: general.sources,
+      webSearch: general.webSearch,
+      confidence: pack.evidence.sufficient ? "low" : "none",
+    });
+  } catch (err) {
+    console.error("[knowledge:ask]", err instanceof Error ? err.message : err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : "Ask failed.",
+    });
+  }
+});
+
+router.delete("/documents/:documentId", async (req, res) => {
+  try {
+    assertKnowledgeConfig();
+    const documentId = String(req.params.documentId || "").trim();
+    const companyId = String(req.query.companyId || req.body?.companyId || "").trim();
+    const chunkCount = Number(req.query.chunkCount || req.body?.chunkCount || 0);
+    if (!documentId || !companyId) {
+      return res.status(400).json({ error: "documentId and companyId are required." });
+    }
+
+    await deleteDocumentVectors(companyId, documentId, chunkCount);
+    return res.json({ ok: true, documentId, companyId });
+  } catch (err) {
+    console.error("[knowledge:delete]", err instanceof Error ? err.message : err);
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : "Delete failed.",
+    });
+  }
+});
+
+export default router;
