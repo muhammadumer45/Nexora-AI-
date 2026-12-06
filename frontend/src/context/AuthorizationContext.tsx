@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -11,6 +12,7 @@ import { useAuth } from "./AuthContext";
 import {
   createCompanyAsOwner,
   ensureFounderOwnerAccess,
+  ensureLocalWorkspace,
   joinCompanyAsEmployee,
   listCompaniesForProjectOwner,
   listCompanyMembers,
@@ -95,14 +97,19 @@ const AuthorizationContext = createContext<AuthorizationContextValue | null>(nul
 
 export function AuthorizationProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated } = useAuth();
+  const userRef = useRef(user);
+  userRef.current = user;
+  const profileRef = useRef<ProfileRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [company, setCompany] = useState<CompanyRecord | null>(null);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [members, setMembers] = useState<ProfileRecord[]>([]);
   const [provisionedCompanies, setProvisionedCompanies] = useState<ProvisionedCompany[]>([]);
+  profileRef.current = profile;
 
   const refreshAuthorization = useCallback(async () => {
-    if (!user) {
+    const currentUser = userRef.current;
+    if (!currentUser) {
       setCompany(null);
       setProfile(null);
       setMembers([]);
@@ -111,20 +118,27 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    setLoading(true);
+    const showSpinner = profileRef.current === null;
+    if (showSpinner) setLoading(true);
     try {
-      const metaLogin =
-        (user.user_metadata?.user_id as string | undefined) ||
-        authEmailToUserId(user.email);
+      const emailLogin = authEmailToUserId(currentUser.email);
+      const metaUserId = currentUser.user_metadata?.user_id as string | undefined;
+      const metaLogin = metaUserId || emailLogin;
       const metaName =
-        (user.user_metadata?.full_name as string | undefined) || FOUNDER.fullName;
+        (currentUser.user_metadata?.full_name as string | undefined) ||
+        emailLogin ||
+        FOUNDER.fullName;
+      const founder =
+        isFounderLoginId(metaLogin) ||
+        isFounderLoginId(emailLogin) ||
+        isFounderLoginId(metaUserId ?? "");
 
-      let loaded = await loadProfileForUser(user.id);
+      let loaded = await loadProfileForUser(currentUser.id);
 
       // Founder login ID is stored as Project Owner in Supabase / local RBAC.
-      if (isFounderLoginId(metaLogin)) {
+      if (founder) {
         loaded = await ensureFounderOwnerAccess({
-          authUserId: user.id,
+          authUserId: currentUser.id,
           loginId: FOUNDER.loginId,
           fullName: metaName || FOUNDER.fullName,
           companyName: FOUNDER.companyName,
@@ -134,11 +148,18 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       }
 
       if (!loaded) {
-        setCompany(null);
-        setProfile(null);
-        setMembers([]);
-        setProvisionedCompanies([]);
-        return;
+        const companyLabel = String(currentUser.user_metadata?.company ?? "");
+        const [companyName, cityFromLabel] = companyLabel.split("·").map((part) => part.trim());
+        const city =
+          (currentUser.user_metadata?.city as string | undefined) || cityFromLabel || "Lahore";
+        loaded = ensureLocalWorkspace({
+          authUserId: currentUser.id,
+          loginId: metaLogin || emailLogin || "owner",
+          fullName: metaName,
+          companyName: companyName || "My company",
+          city,
+          role: "owner",
+        });
       }
       setCompany(loaded.company);
       setProfile(loaded.profile);
@@ -154,18 +175,20 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       }
 
       if (loaded.profile.role === "project_owner") {
-        const companies = await listCompaniesForProjectOwner(user.id);
+        const companies = await listCompaniesForProjectOwner(currentUser.id);
         setProvisionedCompanies(companies);
       } else {
         setProvisionedCompanies([]);
       }
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
-  }, [user]);
+  }, []);
+
+  const authUserId = user?.id ?? null;
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !authUserId) {
       setCompany(null);
       setProfile(null);
       setMembers([]);
@@ -174,7 +197,7 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       return;
     }
     void refreshAuthorization();
-  }, [isAuthenticated, refreshAuthorization]);
+  }, [isAuthenticated, authUserId, refreshAuthorization]);
 
   const bootstrapOwnerCompany = useCallback(
     async (input: {

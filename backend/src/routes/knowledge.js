@@ -11,6 +11,8 @@ import { retrieveRelevantChunks, buildSearchQueries } from "../knowledge/retriev
 import {
   alternativeQueries,
   answerFromDocuments,
+  answerShape,
+  cleanSnippet,
   answerGeneral,
   rewriteQuery,
   wantsWebSearch,
@@ -153,9 +155,11 @@ router.post("/ask", async (req, res) => {
     if (pack.evidence.sufficient && pack.context.length) {
       const grounded = await answerFromDocuments(q, pack.context, hist);
       if (grounded.found) {
-        const sources = pack.primary.slice(0, 5).map((hit) => ({
+        const shape = answerShape(q);
+        const sourceLimit = shape === "brief" ? 2 : 4;
+        const sources = pack.primary.slice(0, sourceLimit).map((hit) => ({
           docName: hit.docName,
-          snippet: hit.text.slice(0, 180),
+          snippet: cleanSnippet(hit.text),
           score: Number((hit.rerankScore || hit.score || 0).toFixed(4)),
           page: hit.page ?? null,
           sectionHeading: hit.sectionHeading || "",

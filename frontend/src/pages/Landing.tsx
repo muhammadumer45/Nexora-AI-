@@ -1,7 +1,22 @@
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { Brand } from "../components/Brand";
+import { useAuth } from "../context/AuthContext";
 
 export function Landing() {
+  const { isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="auth-page">
+        <p className="muted">Loading…</p>
+      </div>
+    );
+  }
+
+  if (isAuthenticated) {
+    return <Navigate to="/app" replace />;
+  }
+
   return (
     <div className="landing">
       <nav className="landing-nav">

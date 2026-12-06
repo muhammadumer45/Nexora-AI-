@@ -44,10 +44,19 @@ function uid(): string {
   return crypto.randomUUID();
 }
 
+/** One probe per half minute. A missing table must not be rechecked on every RBAC call. */
+let readyCache: { value: boolean; at: number } | null = null;
+const READY_TTL_MS = 30_000;
+
 /** Try Supabase tables; fall back to localStorage for demo/FYP. */
 async function supabaseReady(): Promise<boolean> {
+  if (readyCache && Date.now() - readyCache.at < READY_TTL_MS) {
+    return readyCache.value;
+  }
   const { error } = await supabase.from("profiles").select("id").limit(1);
-  return !error;
+  const value = !error;
+  readyCache = { value, at: Date.now() };
+  return value;
 }
 
 function loginIdsMatch(a: string, b: string): boolean {
@@ -276,6 +285,86 @@ export async function joinCompanyAsEmployee(input: {
   return { company, profile };
 }
 
+/** Local company + profile when Supabase tables are missing or the remote write fails. */
+export function ensureLocalWorkspace(input: {
+  authUserId: string;
+  loginId: string;
+  fullName: string;
+  companyName: string;
+  city: string;
+  joinCode?: string;
+  role?: "project_owner" | "owner";
+}): { company: CompanyRecord; profile: ProfileRecord } {
+  const loginId = normalizeUserId(input.loginId);
+  const role: Role = input.role ?? "owner";
+  const store = readStore();
+  const existingProfile = store.profiles.find(
+    (p) => p.authUserId === input.authUserId || loginIdsMatch(p.loginId, loginId),
+  );
+  let company = existingProfile
+    ? store.companies.find((c) => c.id === existingProfile.companyId)
+    : undefined;
+  if (!company && input.joinCode) {
+    company = store.companies.find(
+      (c) => c.joinCode.toUpperCase() === input.joinCode?.toUpperCase(),
+    );
+  }
+
+  if (!company) {
+    company = {
+      id: uid(),
+      name: input.companyName,
+      city: input.city,
+      joinCode: (input.joinCode ?? makeJoinCode()).toUpperCase(),
+      ownerUserId: input.authUserId,
+      createdAt: new Date().toISOString(),
+    };
+    store.companies.push(company);
+  } else {
+    company = {
+      ...company,
+      name: input.companyName || company.name,
+      city: input.city || company.city,
+      ownerUserId: input.authUserId,
+      joinCode: company.joinCode || (input.joinCode ?? makeJoinCode()).toUpperCase(),
+    };
+    const companyIndex = store.companies.findIndex((c) => c.id === company?.id);
+    if (companyIndex >= 0) store.companies[companyIndex] = company;
+  }
+
+  const profile: ProfileRecord = existingProfile
+    ? {
+        ...existingProfile,
+        authUserId: input.authUserId,
+        loginId,
+        fullName: input.fullName || existingProfile.fullName,
+        companyId: company.id,
+        role,
+        departments: [...ALL_DEPARTMENTS],
+      }
+    : {
+        id: uid(),
+        authUserId: input.authUserId,
+        loginId,
+        fullName: input.fullName,
+        companyId: company.id,
+        role,
+        departments: [...ALL_DEPARTMENTS],
+        createdAt: new Date().toISOString(),
+      };
+
+  const profileIndex = store.profiles.findIndex((p) => p.id === profile.id);
+  if (profileIndex >= 0) store.profiles[profileIndex] = profile;
+  else store.profiles.push(profile);
+
+  try {
+    writeStore(store);
+  } catch {
+    // Keep the in-memory workspace even if this browser blocks storage.
+  }
+  return { company, profile };
+}
+
 /** Ensure founder login (23F-0717) is always Project Owner in Supabase / local store. */
 export async function ensureFounderOwnerAccess(input: {
   authUserId: string;
@@ -285,6 +374,25 @@ export async function ensureFounderOwnerAccess(input: {
   city: string;
   joinCode: string;
 }): Promise<{ company: CompanyRecord; profile: ProfileRecord }> {
+  try {
+    return await provisionFounderOwnerAccess(input);
+  } catch {
+    return ensureLocalWorkspace({ ...input, role: "project_owner" });
+  }
+}
+
+async function provisionFounderOwnerAccess(input: {
+  authUserId: string;
+  loginId: string;
+  fullName: string;
+  companyName: string;
+  city: string;
+  joinCode: string;
+}): Promise<{ company: CompanyRecord; profile: ProfileRecord }> {
+  if (!(await supabaseReady())) {
+    return ensureLocalWorkspace({ ...input, role: "project_owner" });
+  }
+
   const existing = await loadProfileForUser(input.authUserId);
   const founderLoginId = normalizeUserId(input.loginId);
 

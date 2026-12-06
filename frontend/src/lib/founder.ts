@@ -14,5 +14,8 @@ export const FOUNDER = {
 } as const;
 
 export function isFounderLoginId(rawId: string): boolean {
-  return normalizeUserId(rawId) === normalizeUserId(FOUNDER.loginId);
+  if (!rawId) return false;
+  const founder = normalizeUserId(FOUNDER.loginId);
+  const local = rawId.includes("@") ? rawId.slice(0, rawId.indexOf("@")) : rawId;
+  return normalizeUserId(local) === founder || normalizeUserId(rawId) === founder;
 }

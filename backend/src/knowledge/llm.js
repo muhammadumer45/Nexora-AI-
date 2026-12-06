@@ -133,20 +133,99 @@ export async function alternativeQueries(question, rewritten) {
   }
 }
 
-function wantsDetail(question) {
-  return /\b(explain|describe|summarize|summary|compare|why|how|detail|list|steps|methodology|overview)\b/i.test(
-    question,
-  );
+/** How long and how structured the answer should be, judged from the question. */
+export function answerShape(question) {
+  const q = String(question || "").trim();
+  if (/\b(compare|contrast|difference|versus|vs\.?)\b/i.test(q)) return "compare";
+  if (/\b(list|points|features|objectives|criteria|steps|outline|components|modules)\b/i.test(q)) {
+    return "list";
+  }
+  if (
+    /\b(explain|describe|summarize|summary|why|how|detail|overview|architecture|elaborate|walk me through|in detail)\b/i.test(
+      q,
+    )
+  ) {
+    return "detail";
+  }
+  if (q.length <= 140) return "brief";
+  return "detail";
+}
+
+function shapeInstruction(shape) {
+  switch (shape) {
+    case "brief":
+      return [
+        "This question wants a short factual answer.",
+        "Write 1 or 2 sentences only. Lead with the fact.",
+        "Bold the key name, number, or term once.",
+        "Do not add headings, background, or a second sentence that repeats the same fact.",
+      ].join(" ");
+    case "list":
+      return [
+        "This question wants a list.",
+        "Start with one short sentence, then a markdown bullet list.",
+        "One item per bullet. Skip anything the question did not ask for.",
+      ].join(" ");
+    case "compare":
+      return [
+        "This question wants a comparison.",
+        "Open with one sentence that states the difference, then short bullets.",
+        "Do not paste tables or document headings.",
+      ].join(" ");
+    case "detail":
+      return [
+        "This question wants a clear explanation.",
+        "Open with one sentence that answers it, then only the useful detail from the excerpts.",
+        "Use short paragraphs or bullets. Add a heading only when there are two or more distinct parts.",
+        "Stay readable. Do not reproduce the document.",
+      ].join(" ");
+    default: {
+      const _exhaustive = shape;
+      throw new Error(`Unsupported answer shape: ${_exhaustive}`);
+    }
+  }
+}
+
+function readableText(text) {
+  return String(text || "")
+    .replace(/\[\[kb\]\][\s\S]*?\[\[\/kb\]\]/g, " ")
+    .replace(/_{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+export function cleanSnippet(text) {
+  const value = readableText(text)
+    .replace(/#{1,6}\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^.*?\btable of contents\b\s*/i, "")
+    .trim();
+  const parts = value.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
+  const prose = parts.find((part) => part.length >= 40 && part.length <= 180);
+  const picked = prose || value;
+  if (picked.length <= 160) return picked;
+  return `${picked.slice(0, 157).trim()}…`;
+}
+
+function polishAnswer(text) {
+  return String(text || "")
+    .replace(/\s*\[(\d+)\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export async function answerFromDocuments(question, excerpts, history = []) {
   if (!excerpts?.length) return { found: false, answer: "" };
 
+  const shape = answerShape(question);
   const context = excerpts.slice(0, 9).map((excerpt, i) => {
     const page = excerpt.page ? ` page ${excerpt.page}` : "";
     const section = excerpt.sectionHeading ? ` section "${excerpt.sectionHeading}"` : "";
     const role = excerpt.role === "neighbor" ? " adjacent context" : "";
-    return `[${i + 1}] Source: ${excerpt.docName}${page}${section}${role}\n${clip(excerpt.text, 1800)}`;
+    return `[${i + 1}] Source: ${excerpt.docName}${page}${section}${role}\n${clip(readableText(excerpt.text), 1400)}`;
   }).join("\n\n");
 
   const prior = (history || [])
@@ -159,17 +238,14 @@ export async function answerFromDocuments(question, excerpts, history = []) {
       {
         role: "system",
         content: [
-          "You are a professional knowledge-base assistant.",
-          "Answer using ONLY the document excerpts below.",
-          "Rules:",
-          "1. Use the excerpts as the only source of facts. Never invent names, figures, dates, or citations.",
-          "2. When the question needs an explanation, write a complete structured answer in markdown.",
-          "3. When the question is factual, include the exact value from the excerpts.",
-          "4. Cite the file and page inline, for example (Source: handbook.pdf, page 4).",
-          "5. If excerpts conflict, say what each one states.",
-          "6. If the excerpts do not contain enough evidence to answer, reply with exactly:",
+          "You are a professional knowledge-base assistant. Write answers that are clear, useful, and easy to scan.",
+          "Use ONLY the document excerpts as facts. Never invent names, figures, dates, or citations.",
+          "Match the length to the question. A name or fact stays short. An explanation stays structured. Do not pad a short question into an essay, and do not shrink an explanation into a fragment.",
+          "Say each fact once. Do not repeat a name in parentheses or copy table-of-contents lines, underscore separators, or raw headings.",
+          "The interface already shows sources, so do not add [1] citations or a source footer.",
+          "If excerpts conflict, mention both briefly in the same shape as the rest of the answer.",
+          "If the excerpts do not contain the answer, reply with exactly:",
           NOT_IN_DOCS,
-          "7. Do not use outside knowledge to fill gaps.",
         ].join("\n"),
       },
       {
@@ -177,20 +253,22 @@ export async function answerFromDocuments(question, excerpts, history = []) {
         content: [
           prior ? `Conversation so far (for pronouns only):\n${prior}\n` : "",
           `Question: ${question}`,
-          wantsDetail(question)
-            ? "The user asked for an explanation. Cover each relevant point in the excerpts."
-            : "Answer the question directly, then add the supporting detail that is in the excerpts.",
+          shapeInstruction(shape),
           `Document excerpts:\n${context}`,
         ].join("\n\n"),
       },
     ],
-    { temperature: 0.1, maxTokens: wantsDetail(question) ? 1400 : 900 },
+    {
+      temperature: 0.2,
+      maxTokens: shape === "brief" ? 220 : shape === "list" ? 520 : shape === "compare" ? 700 : 1100,
+    },
   );
 
-  if (!text || text.includes(NOT_IN_DOCS) || /^not[_\s-]?in[_\s-]?documents\.?$/i.test(text)) {
+  const answer = polishAnswer(text);
+  if (!answer || answer.includes(NOT_IN_DOCS) || /^not[_\s-]?in[_\s-]?documents\.?$/i.test(answer)) {
     return { found: false, answer: "" };
   }
-  return { found: true, answer: text };
+  return { found: true, answer };
 }
 
 export function wantsWebSearch(question) {
@@ -210,6 +288,7 @@ export async function answerGeneral(question, history = [], opts = {}) {
         "You are a helpful professional assistant.",
         "The user's uploaded documents do not contain a grounded answer to this question.",
         "Answer from general knowledge.",
+        "Match the length to the question: a fact is one or two sentences, a list is bullets, an explanation is structured and only as long as it needs to be.",
         "Do not invent private facts about real individuals.",
         "Do not pretend the answer came from the user's files.",
         "If you rely on a web result, include the source URL.",
@@ -223,17 +302,24 @@ export async function answerGeneral(question, history = [], opts = {}) {
     const content = clip(turn.text || turn.content, 800);
     if (content) messages.push({ role, content });
   }
-  messages.push({ role: "user", content: question });
+  messages.push({
+    role: "user",
+    content: `${question}\n\n${shapeInstruction(answerShape(question))}`,
+  });
 
+  const shape = answerShape(question);
+  const maxTokens = shape === "brief" ? 280 : shape === "list" ? 520 : shape === "compare" ? 700 : 1000;
   const useWeb = Boolean(opts.web);
   if (useWeb && config.groqWebModel) {
     try {
       const web = await chatComplete(messages, {
         model: config.groqWebModel,
         temperature: 0.2,
-        maxTokens: 900,
+        maxTokens,
       });
-      if (web.text) return { answer: web.text, sources: web.sources, webSearch: true };
+      if (web.text) {
+        return { answer: polishAnswer(web.text), sources: web.sources, webSearch: true };
+      }
     } catch (err) {
       log("llm", {
         event: "web_model_fallback",
@@ -242,6 +328,10 @@ export async function answerGeneral(question, history = [], opts = {}) {
     }
   }
 
-  const plain = await chatComplete(messages, { temperature: 0.3, maxTokens: 900 });
-  return { answer: plain.text || "I could not generate an answer right now.", sources: [], webSearch: false };
+  const plain = await chatComplete(messages, { temperature: 0.3, maxTokens });
+  return {
+    answer: polishAnswer(plain.text) || "I could not generate an answer right now.",
+    sources: [],
+    webSearch: false,
+  };
 }

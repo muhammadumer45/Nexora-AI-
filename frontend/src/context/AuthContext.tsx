@@ -59,34 +59,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let mounted = true;
 
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted) return;
+      if (event === "SIGNED_OUT") {
+        setSession(null);
+        setLoading(false);
+        return;
+      }
+      if (nextSession) {
+        setSession((current) => {
+          if (
+            current?.access_token === nextSession.access_token &&
+            current?.user?.id === nextSession.user?.id &&
+            current?.user?.updated_at === nextSession.user?.updated_at
+          ) {
+            return current;
+          }
+          return nextSession;
+        });
+      }
+      if (event === "INITIAL_SESSION") setLoading(false);
+    });
+
     async function bootstrap() {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!mounted) return;
-
       if (sessionData.session) {
-        // Verify the JWT is still valid with the server.
-        const { data: userData, error } = await supabase.auth.getUser();
-        if (!mounted) return;
-        if (error || !userData.user) {
-          await supabase.auth.signOut();
-          setSession(null);
-        } else {
-          setSession(sessionData.session);
-        }
-      } else {
-        setSession(null);
+        setSession((current) => current ?? sessionData.session);
       }
       setLoading(false);
     }
 
     void bootstrap();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setLoading(false);
-    });
 
     return () => {
       mounted = false;
@@ -96,14 +102,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshSession = useCallback(async () => {
     if (!isSupabaseConfigured) return false;
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data.user) {
-      setSession(null);
-      return false;
-    }
     const { data: sessionData } = await supabase.auth.getSession();
-    setSession(sessionData.session);
-    return Boolean(sessionData.session);
+    if (sessionData.session) {
+      setSession((current) => current ?? sessionData.session);
+      return true;
+    }
+    setSession(null);
+    return false;
   }, []);
 
   const signIn = useCallback(async (userId: string, password: string) => {

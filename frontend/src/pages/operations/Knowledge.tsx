@@ -384,6 +384,7 @@ export function Knowledge() {
                   </div>
                   {turn.mode === "knowledge" && turn.sources && turn.sources.length > 0 && (
                     <div className="knowledge-sources">
+                      <div className="knowledge-sources-label">Sources</div>
                       {turn.sources.map((src, i) => (
                         <div key={`${turn.id}-${i}`} className="knowledge-source">
                           <strong>
