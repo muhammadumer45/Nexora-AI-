@@ -448,6 +448,12 @@ export function Knowledge() {
                   rows={2}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    if (asking || !question.trim()) return;
+                    e.currentTarget.form?.requestSubmit();
+                  }}
                   placeholder="Ask about your documents, or anything else…"
                   disabled={asking}
                 />
