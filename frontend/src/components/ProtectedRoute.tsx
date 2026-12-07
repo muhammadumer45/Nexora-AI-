@@ -1,6 +1,8 @@
+// Route guard for /app: waits for the session, requires Supabase config, then requires login.
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
+// Redirects to /login (remembering where the user was headed) when signed out.
 export function ProtectedRoute() {
   const { session, loading, configured, isAuthenticated } = useAuth();
   const location = useLocation();
@@ -16,6 +18,7 @@ export function ProtectedRoute() {
     );
   }
 
+  // Supabase not set up yet: show setup help instead of the app.
   if (!configured) {
     return (
       <div className="auth-page">

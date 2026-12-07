@@ -1,7 +1,9 @@
+// Route guard for /app: needs a company profile and a role, then checks department access.
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { firstAllowedPath } from "../lib/permissions";
 
+// Redirects to the first allowed page when the current path is off-limits.
 export function DepartmentRoute() {
   const { loading, role, departments, canAccess, profile, company } = useAuthorization();
   const location = useLocation();
@@ -17,6 +19,7 @@ export function DepartmentRoute() {
     );
   }
 
+  // No company profile yet: the account must finish company setup first.
   if (!profile || !company || !role) {
     return (
       <div className="auth-page">

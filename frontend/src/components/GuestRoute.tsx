@@ -1,3 +1,4 @@
+// Route guard for login/register pages.
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 

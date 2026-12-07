@@ -1,9 +1,11 @@
+// Password input with a show/hide toggle (eye icon).
 import { useState, type InputHTMLAttributes } from "react";
 
 type PasswordFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
   label: string;
 };
 
+// Labelled password field; the toggle switches between password and plain text.
 export function PasswordField({ label, id, className, ...props }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
   const inputId = id ?? "password";
