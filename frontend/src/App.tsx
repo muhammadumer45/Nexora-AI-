@@ -1,3 +1,5 @@
+// App routes: public landing + login/register for guests, and the /app
+// workspace behind auth, department access, and the app shell.
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
 import { DepartmentRoute } from "./components/DepartmentRoute";
@@ -22,6 +24,7 @@ import { Settings } from "./pages/Settings";
 import { SuperAgent } from "./pages/SuperAgent";
 import { Team } from "./pages/Team";
 
+// Route tree: guest pages, then the protected /app workspace with its pages.
 export default function App() {
   return (
     <AuthProvider>
@@ -30,11 +33,13 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Landing />} />
 
+            {/* Login and register are for signed-out visitors only. */}
             <Route element={<GuestRoute />}>
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
             </Route>
 
+            {/* Everything under /app needs a session, a company profile, and department access. */}
             <Route path="/app" element={<ProtectedRoute />}>
               <Route element={<DepartmentRoute />}>
                 <Route element={<AppShell />}>
