@@ -1,3 +1,4 @@
+// Auth error messages: maps raw Supabase errors to friendly English.
 /** Map Supabase / Auth API errors into clear user-facing English. */
 export function friendlyAuthError(err: unknown): string {
   const raw =
