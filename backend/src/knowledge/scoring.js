@@ -1,3 +1,7 @@
+/*
+ * Lexical scoring, reciprocal rank fusion, evidence checks, neighbour
+ * expansion, and the offline evaluation metrics used by the eval script.
+ */
 const STOP = new Set([
   "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "are", "was",
   "were", "be", "by", "with", "as", "at", "from", "that", "this", "it", "its",
@@ -6,6 +10,7 @@ const STOP = new Set([
   "my", "our", "mentioned", "explain", "describe",
 ]);
 
+// Lowercase content words of a text, dropping stopwords and short tokens.
 export function contentTokens(text) {
   return String(text || "")
     .toLowerCase()
@@ -15,6 +20,7 @@ export function contentTokens(text) {
     .filter((t) => t.length > 2 && !STOP.has(t));
 }
 
+// Fraction of the query's content words that appear in the text.
 export function lexicalScore(query, text) {
   const tokens = contentTokens(query);
   if (!tokens.length) return 0;
@@ -23,6 +29,7 @@ export function lexicalScore(query, text) {
   return hit / tokens.length;
 }
 
+// Build one keyword query from quoted phrases, numbers, and content words (max 16 parts).
 export function keywordQuery(question) {
   const quoted = [...String(question || "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   const tokens = contentTokens(question);
@@ -53,6 +60,7 @@ export function retrievalPlan(question, limits = {}) {
   };
 }
 
+// The queries to run: rewritten question first, then the original, then keywords.
 export function buildSearchQueries(question, rewritten) {
   const queries = [];
   const push = (value) => {
@@ -67,6 +75,7 @@ export function buildSearchQueries(question, rewritten) {
   return queries.slice(0, 4);
 }
 
+// Stable id for a hit so the same chunk merges across result lists.
 function hitKey(hit) {
   if (hit.id) return hit.id;
   return `${hit.documentId || "doc"}_${hit.index ?? hit.chunkIndex ?? 0}`;
@@ -114,6 +123,7 @@ export function fuseHits(denseLists, keywordHits, question) {
     .sort((a, b) => b.blended - a.blended);
 }
 
+// Decide whether the top chunks are enough to answer, and how confident to be.
 export function assessEvidence(question, chunks, thresholds = {}) {
   const semanticFloor = thresholds.semanticFloor ?? 0.18;
   const rerankFloor = thresholds.rerankFloor ?? 0.12;
@@ -138,6 +148,7 @@ export function assessEvidence(question, chunks, thresholds = {}) {
   return { sufficient, confidence, lexical, semantic, rerank };
 }
 
+// Two hits belong to the same document when ids (or id prefixes) match.
 function sameDocument(a, b) {
   if (a.documentId && b.documentId) return a.documentId === b.documentId;
   const aDoc = String(a.id || "").split("_").slice(0, -1).join("_");
@@ -187,11 +198,13 @@ export function expandNeighbors(primary, pool, limit = 5) {
   return chosen.slice(0, limit + 4);
 }
 
+// Neighbour chunks only count when their pages are at most one apart.
 function pagesClose(a, b) {
   if (a.page == null || b.page == null) return true;
   return Math.abs(Number(a.page) - Number(b.page)) <= 1;
 }
 
+// Offline retrieval metrics: recall, precision and MRR at K.
 export function recallAtK(relevant, retrieved, k) {
   const rel = new Set(relevant);
   if (!rel.size) return 0;
@@ -229,6 +242,7 @@ export function contextRecall(relevant, contextIds) {
   return relevant.filter((id) => ctx.has(id)).length / relevant.length;
 }
 
+// Token-level F1 between a predicted answer and the gold answer.
 export function tokenF1(prediction, gold) {
   const pred = contentTokens(prediction);
   const truth = contentTokens(gold);
@@ -258,6 +272,7 @@ export function faithfulness(answer, contextText) {
   return supported / tokens.length;
 }
 
+// Fraction of cited pages that appear in the gold page list.
 export function citationAccuracy(citedPages, goldPages) {
   if (!goldPages?.length) return citedPages?.length ? 0 : 1;
   const gold = new Set(goldPages.map(Number));

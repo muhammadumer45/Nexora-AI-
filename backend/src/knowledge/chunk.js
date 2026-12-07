@@ -10,6 +10,9 @@ export const DEFAULT_CHUNK_OPTIONS = {
   minChunkTokens: 100,
 };
 
+// Token estimate: about 1 token per 8 characters of a word, 0.25 per
+// punctuation mark. A rough word-based approximation on purpose, not a
+// real tokenizer, so chunking stays deterministic without a model download.
 export function estimateTokens(text) {
   const parts = String(text || "").match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) || [];
   let count = 0;
@@ -23,6 +26,8 @@ export function estimateTokens(text) {
   return Math.max(0, Math.round(count));
 }
 
+// Lowercase, strip punctuation and collapse spaces, so coverage checks
+// compare the source text and the chunks on the same footing.
 function normalizeProbe(text) {
   return String(text || "")
     .toLowerCase()
@@ -31,6 +36,8 @@ function normalizeProbe(text) {
     .trim();
 }
 
+// A line counts as a heading if it looks like Markdown (# ...), a
+// "Page/Slide N:" marker, or a short Section/Chapter label.
 function isHeadingLine(line) {
   const value = line.trim();
   if (!value || value.length > 120) return false;
@@ -41,6 +48,8 @@ function isHeadingLine(line) {
   return false;
 }
 
+// Split the document at "Page N:" / "Slide N:" markers so every chunk
+// keeps the page it came from. Text without markers stays one block.
 function splitPages(text) {
   const cleaned = String(text || "")
     .replace(/\r\n/g, "\n")
@@ -53,11 +62,15 @@ function splitPages(text) {
   return parts.length ? parts : [cleaned];
 }
 
+// Read the page/slide number from the start of a block, or null when
+// the block has no marker.
 function pageNumberFrom(block) {
   const match = block.match(/^(?:Page|Slide)\s+(\d+)\s*:/i);
   return match ? Number(match[1]) : null;
 }
 
+// Split one page block into sections at headings. A heading with no
+// paragraph after it is kept as its own short section, not dropped.
 function sectionsFromBlock(block, inheritedPage) {
   const lines = block.split("\n");
   const sections = [];
@@ -99,6 +112,8 @@ function sectionsFromBlock(block, inheritedPage) {
   return sections;
 }
 
+// Take the last few parts that fit inside the overlap budget. The
+// overlap is what lets a chunk end mid-topic without losing context.
 function tailWithin(parts, tokenBudget) {
   if (tokenBudget <= 0) return [];
   const kept = [];
@@ -114,6 +129,9 @@ function tailWithin(parts, tokenBudget) {
   return kept.length ? kept : [];
 }
 
+// Pack small parts (paragraphs/sentences) into chunks of at most
+// chunkTokens, carrying the overlap forward. A single oversized part
+// is split further instead of being forced into one chunk.
 function packParts(parts, options, joiner) {
   const chunks = [];
   let buf = [];
@@ -152,6 +170,8 @@ function packParts(parts, options, joiner) {
   return chunks.filter(Boolean);
 }
 
+// Last resort splitter: cut plain text word by word when there are no
+// paragraphs or sentences to split on.
 function splitByTokens(text, options) {
   const words = String(text || "").split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -176,6 +196,8 @@ function splitByTokens(text, options) {
   return chunks;
 }
 
+// Split one section body, in order of preference: whole body, then
+// paragraphs, then sentences, then plain words.
 function splitSectionBody(body, options) {
   const tokens = estimateTokens(body);
   if (tokens <= options.chunkTokens) return [body.trim()];
@@ -186,6 +208,8 @@ function splitSectionBody(body, options) {
   return splitByTokens(body, options);
 }
 
+// Rebuild a chunk's text with its heading and page line on top, so the
+// model always sees where the text came from.
 function renderBody(section, body) {
   const parts = [];
   if (section.heading && !body.trim().startsWith(section.heading)) parts.push(section.heading);
@@ -196,6 +220,8 @@ function renderBody(section, body) {
   return parts.join("\n");
 }
 
+// Merge a very short chunk into the previous chunk on the same page and
+// section, so tiny fragments do not become useless on their own.
 function mergeShort(chunks, options) {
   if (!chunks.length) return [];
   const merged = [];
@@ -218,6 +244,9 @@ function mergeShort(chunks, options) {
   return merged;
 }
 
+// Coverage check: every long paragraph of the source should still be
+// findable inside the chunks (first and last 48 chars). Reports the
+// share found and up to 5 missing paragraph starts.
 export function validateCoverage(sourceText, chunks) {
   const paragraphs = String(sourceText || "")
     .split(/\n{2,}/)

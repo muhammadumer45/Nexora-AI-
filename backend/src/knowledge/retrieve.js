@@ -1,3 +1,7 @@
+// Retrieval pipeline for one question:
+//   plan -> vector search per query -> keyword search -> RRF fusion ->
+//   threshold filter -> rerank -> neighbour expansion -> evidence check.
+// Only the chunks that pass the evidence check are sent to the model.
 import { config } from "../config.js";
 import { log } from "./log.js";
 import { keywordSearch } from "./keyword.js";
@@ -12,6 +16,9 @@ import {
   retrievalPlan,
 } from "./scoring.js";
 
+// Keep a hit if it came from keyword search with a decent lexical match,
+// or its vector score clears a relaxed threshold, or its word overlap
+// with the question is strong (>= 0.34).
 function keepCandidate(hit, threshold) {
   const semantic = Number(hit.score || 0);
   const lexical = Number(hit.lexical || 0);
@@ -21,6 +28,11 @@ function keepCandidate(hit, threshold) {
   return false;
 }
 
+// Run every search query against Pinecone, add a Supabase keyword search
+// (a failure there only logs, it never breaks retrieval), fuse all lists
+// with reciprocal rank fusion, filter, rerank, then add the neighbouring
+// chunks of the top hits for context. When nothing passes the filter,
+// the full fused list is used instead of returning nothing.
 export async function retrieveRelevantChunks(companyId, question, queries, options = {}) {
   const plan = retrievalPlan(question, {
     candidateK: options.candidateK || config.ragCandidateK || 12,
@@ -38,6 +50,7 @@ export async function retrieveRelevantChunks(companyId, question, queries, optio
     log("retrieve", { queryTokens: query.split(/\s+/).length, hits: hits.length });
   }
 
+  // Keyword search is best-effort: a failure must not break dense retrieval.
   let keywordHits = [];
   try {
     keywordHits = await keywordSearch(
@@ -51,6 +64,7 @@ export async function retrieveRelevantChunks(companyId, question, queries, optio
     log("keyword", { event: "error", detail: err instanceof Error ? err.message.slice(0, 160) : "failed" });
   }
 
+  // Merge the dense lists and keyword hits, then refresh each hit's lexical score.
   let fused = fuseHits(lists, keywordHits, question).map((hit) => ({
     ...hit,
     lexical: Math.max(Number(hit.lexical || 0), lexicalScore(question, hit.text)),
@@ -62,8 +76,10 @@ export async function retrieveRelevantChunks(companyId, question, queries, optio
     );
   }
 
+  // Drop weak candidates, but keep the full fused list if everything was dropped.
   const filtered = fused.filter((hit) => keepCandidate(hit, threshold));
   const pool = (filtered.length ? filtered : fused).slice(0, Math.max(candidateK, 15));
+  // Rerank the pool, keep the top contextK, and pull in adjacent chunks.
   const reranked = await rerankChunks(question, pool, Math.max(contextK, 8));
   const primary = reranked.slice(0, contextK);
   const context = expandNeighbors(primary, pool, contextK);
