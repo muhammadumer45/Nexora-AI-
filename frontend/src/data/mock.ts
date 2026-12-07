@@ -1,3 +1,5 @@
+// Demo data for the UI: sample leads, drafts, conversations, proposals,
+// meetings, documents, approvals, connections, and a starter chat.
 import type {
   ApprovalRequest,
   ChatMessage,
@@ -10,6 +12,7 @@ import type {
   Proposal,
 } from "../types";
 
+// Sample leads for the Lead Generation page.
 export const leads: Lead[] = [
   {
     id: "l1",
@@ -49,6 +52,7 @@ export const leads: Lead[] = [
   },
 ];
 
+// Sample content drafts for the Content page.
 export const drafts: ContentDraft[] = [
   {
     id: "c1",
@@ -77,6 +81,7 @@ export const drafts: ContentDraft[] = [
   },
 ];
 
+// Sample inbox conversations.
 export const conversations: Conversation[] = [
   {
     id: "cv1",
@@ -104,6 +109,7 @@ export const conversations: Conversation[] = [
   },
 ];
 
+// Sample proposals for the Sales pages.
 export const proposals: Proposal[] = [
   {
     id: "p1",
@@ -131,6 +137,7 @@ export const proposals: Proposal[] = [
   },
 ];
 
+// Sample meetings with summaries and action items.
 export const meetings: Meeting[] = [
   {
     id: "m1",
@@ -162,6 +169,7 @@ export const meetings: Meeting[] = [
   },
 ];
 
+// Sample indexed documents for the Knowledge Base page.
 export const knowledgeDocs: KnowledgeDoc[] = [
   {
     id: "k1",
@@ -186,6 +194,7 @@ export const knowledgeDocs: KnowledgeDoc[] = [
   },
 ];
 
+// Sample approval requests awaiting a human decision.
 export const approvals: ApprovalRequest[] = [
   {
     id: "a1",
@@ -217,6 +226,7 @@ export const approvals: ApprovalRequest[] = [
   },
 ];
 
+// Sample connected channels (WhatsApp, Instagram, Messenger, Email).
 export const connections: Connection[] = [
   { id: "n1", name: "WhatsApp", status: "connected", account: "+92 300 ••• 4821" },
   { id: "n2", name: "Instagram", status: "connected", account: "@nexora.pakistan" },
@@ -224,6 +234,7 @@ export const connections: Connection[] = [
   { id: "n4", name: "Email", status: "connected", account: "hello@yourcompany.pk" },
 ];
 
+// Opening message shown in the SuperAgent chat.
 export const starterChat: ChatMessage[] = [
   {
     id: "cm1",
