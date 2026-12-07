@@ -1,3 +1,5 @@
+// App shell: sidebar navigation, top bar, and the page outlet.
+// The nav is filtered to the pages the current role may access.
 import { useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
@@ -5,6 +7,7 @@ import { useAuthorization } from "../../context/AuthorizationContext";
 import { roleLabel } from "../../types/rbac";
 import { Brand } from "../Brand";
 
+// Sidebar sections and links, grouped by department.
 const nav = [
   {
     label: "Workspace",
@@ -46,6 +49,7 @@ const nav = [
   },
 ];
 
+// Page title and subtitle shown in the top bar for each route.
 const titles: Record<string, { title: string; sub?: string }> = {
   "/app": { title: "Dashboard", sub: "Your Pakistan AI workspace" },
   "/app/superagent": { title: "SuperAgent", sub: "Ask in plain English" },
@@ -65,6 +69,7 @@ const titles: Record<string, { title: string; sub?: string }> = {
   },
 };
 
+// Layout for every /app page: sidebar + top bar + routed page.
 export function AppShell() {
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -83,6 +88,7 @@ export function AppShell() {
   const shownId = userId || "—";
   const hidePageTitle = pathname === "/app";
 
+  // Hide nav sections the user has no access to.
   const filteredNav = useMemo(
     () =>
       nav
@@ -94,6 +100,7 @@ export function AppShell() {
     [canAccess],
   );
 
+  // Sign out and return to the login page.
   async function handleSignOut() {
     setSigningOut(true);
     try {
