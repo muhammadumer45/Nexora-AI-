@@ -1,5 +1,10 @@
+/*
+ * Backend settings. Every value comes from the environment;
+ * see backend/.env.example for the full list and defaults.
+ */
 import "dotenv/config";
 
+// Read one env var, trimmed, with an optional fallback.
 function required(name, fallback = "") {
   const value = String(process.env[name] ?? fallback).trim();
   return value;
@@ -29,6 +34,7 @@ export const config = {
   chunkMinTokens: Number(process.env.CHUNK_MIN_TOKENS || 100),
 };
 
+// Fail fast when any key the knowledge routes need is missing.
 export function assertKnowledgeConfig() {
   const missing = [];
   if (!config.pineconeApiKey) missing.push("PINECONE_API_KEY");
