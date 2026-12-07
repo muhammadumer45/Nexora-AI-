@@ -7,7 +7,7 @@ import { withRetry } from "./retry.js";
  * when the rerank API is unavailable on the account.
  */
 export async function rerankChunks(question, hits, topN) {
-  const documents = (hits || []).filter((hit) => hit.text).slice(0, 20);
+  const documents = (hits || []).filter((hit) => hit.text).slice(0, 32);
   if (documents.length <= 1) return documents;
   const limit = Math.max(1, Math.min(topN || documents.length, documents.length));
 

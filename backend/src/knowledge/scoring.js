@@ -39,6 +39,20 @@ export function keywordQuery(question) {
   return unique.slice(0, 16).join(" ");
 }
 
+/** How many chunks to search and send to the model. Broad questions need a wider set. */
+export function retrievalPlan(question, limits = {}) {
+  const broad =
+    /\b(summar(?:y|ize|ise)|overview|entire|whole|all points|main points|list|explain|describe|in detail)\b/i.test(
+      String(question || ""),
+    );
+  const candidateFloor = broad ? 24 : 16;
+  const contextFloor = broad ? 8 : 6;
+  return {
+    candidateK: Math.max(Number(limits.candidateK) || 0, candidateFloor),
+    contextK: Math.max(Number(limits.contextK) || 0, contextFloor),
+  };
+}
+
 export function buildSearchQueries(question, rewritten) {
   const queries = [];
   const push = (value) => {

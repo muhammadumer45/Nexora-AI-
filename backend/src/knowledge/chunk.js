@@ -67,7 +67,12 @@ function sectionsFromBlock(block, inheritedPage) {
 
   function flush() {
     const text = body.join("\n").trim();
-    if (text) sections.push({ heading, page, body: text });
+    if (text) {
+      sections.push({ heading, page, body: text });
+    } else if (heading) {
+      // A heading with no following paragraph is still document text.
+      sections.push({ heading: "", page, body: heading.replace(/^#{1,6}\s+/, "") });
+    }
     body = [];
   }
 

@@ -100,12 +100,12 @@ export function chunkText(raw: string, options: ChunkOptions = {}): KnowledgeChu
       : cleaned
           .split(/\n{2,}/)
           .map((p) => p.trim())
-          .filter((p) => p.length > 20);
+          .filter((p) => p.length > 0);
 
   const source =
     units.length > 0
       ? units
-      : cleaned.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 20);
+      : cleaned.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 0);
 
   const chunks: KnowledgeChunk[] = [];
   let buffer = "";

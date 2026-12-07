@@ -184,13 +184,12 @@ async function extractPdfText(
           }
         }
         const norm = text.toLowerCase().replace(/\s+/g, " ").trim();
-        if (!norm || norm.length < 20) {
+        if (!norm) {
           stats.emptyPages.push(i);
           continue;
         }
         if (norm.length > 80 && norm === previousNorm) {
           stats.duplicatePages.push(i);
-          continue;
         }
         previousNorm = norm;
         pages.push(`Page ${i}:\n${text}`);
@@ -300,7 +299,6 @@ async function extractPptxText(file: File, stats: IngestStats): Promise<string> 
     }
     if (norm.length > 40 && norm === previous) {
       stats.duplicatePages.push(n);
-      continue;
     }
     previous = norm;
     slides.push(`Slide ${n}:\n${joined}`);
@@ -423,7 +421,7 @@ export async function parseUploadedDocument(
   }
   if (stats.duplicatePages.length) {
     stats.warnings.unshift(
-      `Duplicate pages kept once: ${stats.duplicatePages.slice(0, 12).join(", ")}.`,
+      `Repeated page text was still indexed: ${stats.duplicatePages.slice(0, 12).join(", ")}.`,
     );
   }
   if (stats.ocrPages.length) {

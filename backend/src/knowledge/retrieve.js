@@ -3,7 +3,14 @@ import { log } from "./log.js";
 import { keywordSearch } from "./keyword.js";
 import { searchDocuments } from "./pinecone.js";
 import { rerankChunks } from "./rerank.js";
-import { assessEvidence, buildSearchQueries, expandNeighbors, fuseHits, lexicalScore } from "./scoring.js";
+import {
+  assessEvidence,
+  buildSearchQueries,
+  expandNeighbors,
+  fuseHits,
+  lexicalScore,
+  retrievalPlan,
+} from "./scoring.js";
 
 function keepCandidate(hit, threshold) {
   const semantic = Number(hit.score || 0);
@@ -15,10 +22,14 @@ function keepCandidate(hit, threshold) {
 }
 
 export async function retrieveRelevantChunks(companyId, question, queries, options = {}) {
-  const candidateK = options.candidateK || config.ragCandidateK || 12;
-  const contextK = options.contextK || config.ragContextK || 5;
+  const plan = retrievalPlan(question, {
+    candidateK: options.candidateK || config.ragCandidateK || 12,
+    contextK: options.contextK || config.ragContextK || 5,
+  });
+  const candidateK = plan.candidateK;
+  const contextK = plan.contextK;
   const threshold = options.threshold ?? config.ragScoreThreshold;
-  const searchK = options.documentId ? Math.min(candidateK * 2, 30) : candidateK;
+  const searchK = candidateK;
   const lists = [];
 
   for (const query of queries) {

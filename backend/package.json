@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node --test src/knowledge/chunk.test.js src/knowledge/eval.test.js",
+    "test": "node --test src/knowledge/chunk.test.js src/knowledge/eval.test.js src/knowledge/llm.test.js",
     "eval": "node src/knowledge/eval.run.js"
   },
   "dependencies": {

@@ -15,6 +15,7 @@ export function wrapChunkText(meta, body) {
     `file_name: ${field(meta.fileName)}`,
     `page_number: ${meta.page == null || meta.page === "" ? "" : String(meta.page)}`,
     `chunk_number: ${Number.isFinite(meta.index) ? String(meta.index) : "0"}`,
+    `chunk_id: ${field(meta.chunkId)}`,
     `section_heading: ${field(meta.sectionHeading)}`,
     `upload_timestamp: ${field(meta.uploadedAt)}`,
     CLOSE,

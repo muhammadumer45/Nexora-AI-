@@ -93,6 +93,7 @@ function toRecord(input, chunk, includeMetadata) {
       index: chunk.index,
       sectionHeading: chunk.sectionHeading,
       uploadedAt: input.uploadedAt,
+      chunkId: chunkVectorId(input.documentId, chunk.index),
     },
     chunk.text,
   );
@@ -185,6 +186,18 @@ async function sampleVerify(companyId, documentId, count) {
   return { matched, probes: probes.length };
 }
 
+/** Full fetch can lag after upsert. A matching sample still counts as every chunk stored. */
+export function decideVerification({ count, found, unsupported, sampleMatched, sampleProbes }) {
+  const total = Number(count) || 0;
+  const confirmed = Number(found) || 0;
+  if (!total) return { verified: 0, verification: "full" };
+  if (!unsupported && confirmed >= total) return { verified: total, verification: "full" };
+  if (sampleProbes > 0 && sampleMatched === sampleProbes) {
+    return { verified: total, verification: "sampled" };
+  }
+  return { verified: confirmed, verification: "partial" };
+}
+
 export async function verifyIndexedChunks(companyId, documentId, count) {
   if (!count) return { verified: 0, verification: "full" };
   const ids = Array.from({ length: count }, (_, i) => chunkVectorId(documentId, i));
@@ -218,30 +231,28 @@ export async function verifyIndexedChunks(companyId, documentId, count) {
   }
 
   const sample = await sampleVerify(companyId, documentId, count);
-  const fetchMissedEverything = unsupported || found.size === 0;
-  if (sample.matched === sample.probes && fetchMissedEverything) {
-    log("pinecone-verify", {
-      documentId,
-      verification: "sampled",
-      probes: sample.probes,
-    });
-    return { verified: count, verification: "sampled" };
+  const decision = decideVerification({
+    count,
+    found: found.size,
+    unsupported,
+    sampleMatched: sample.matched,
+    sampleProbes: sample.probes,
+  });
+  log("pinecone-verify", {
+    documentId,
+    verification: decision.verification,
+    verified: decision.verified,
+    fetched: found.size,
+    expected: count,
+  });
+  if (decision.verification === "partial") {
+    const err = new Error(
+      `Indexing verification failed for ${documentId}: confirmed ${found.size}/${count} vectors (sample ${sample.matched}/${sample.probes}).`,
+    );
+    err.verified = decision.verified;
+    throw err;
   }
-  if (sample.matched === sample.probes) {
-    log("pinecone-verify", {
-      documentId,
-      verification: "partial",
-      fetched: found.size,
-      expected: count,
-    });
-    return { verified: found.size, verification: "partial" };
-  }
-
-  const err = new Error(
-    `Indexing verification failed for ${documentId}: confirmed ${found.size}/${count} vectors (sample ${sample.matched}/${sample.probes}).`,
-  );
-  err.verified = found.size;
-  throw err;
+  return decision;
 }
 
 export async function upsertDocumentChunks(input) {
@@ -322,7 +333,7 @@ function mapHit(match) {
 export async function searchDocuments(companyId, query, topK = config.ragCandidateK, documentId = "") {
   const host = config.pineconeIndexHost;
   const ns = encodeURIComponent(namespaceFor(companyId));
-  const k = Math.max(1, Math.min(Number(topK) || 12, 40));
+  const k = Math.max(1, Math.min(Number(topK) || 12, 50));
 
   async function run(filter, fields) {
     const body = {

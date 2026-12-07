@@ -133,6 +133,34 @@ export async function alternativeQueries(question, rewritten) {
   }
 }
 
+/** Greetings and tiny social turns should not be forced through document retrieval. */
+export function isSmallTalk(question) {
+  const q = String(question || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!q || q.split(" ").length > 6) return false;
+  return /^(?:hi|hii|hello|hey|yo|aoa|assalam(?:u)?(?: alaikum)?|assalam o alaikum|salam|salaam|good morning|good evening|good afternoon|good night|thanks|thank you|how are you|who are you|ok|okay|bye)(?: there| nexora)?$/.test(
+    q,
+  );
+}
+
+/** Attach the source line the product requires. The model is not trusted to remember it. */
+export function labelAnswer(answer, source, options = {}) {
+  let body = String(answer || "")
+    .replace(/\n*Source:\s*(Uploaded Document|AI Knowledge)\s*$/i, "")
+    .trim();
+  if (source === "document") {
+    return `${body}\n\nSource: Uploaded Document`;
+  }
+  const note = "This answer was not found in the uploaded file.";
+  if (options.notInFile && !body.toLowerCase().includes(note.toLowerCase())) {
+    body = body ? `${note}\n\n${body}` : note;
+  }
+  return `${body}\n\nSource: AI Knowledge`;
+}
+
 /** How long and how structured the answer should be, judged from the question. */
 export function answerShape(question) {
   const q = String(question || "").trim();
@@ -221,7 +249,7 @@ export async function answerFromDocuments(question, excerpts, history = []) {
   if (!excerpts?.length) return { found: false, answer: "" };
 
   const shape = answerShape(question);
-  const context = excerpts.slice(0, 9).map((excerpt, i) => {
+  const context = excerpts.slice(0, 12).map((excerpt, i) => {
     const page = excerpt.page ? ` page ${excerpt.page}` : "";
     const section = excerpt.sectionHeading ? ` section "${excerpt.sectionHeading}"` : "";
     const role = excerpt.role === "neighbor" ? " adjacent context" : "";
@@ -281,19 +309,28 @@ export function wantsWebSearch(question) {
 }
 
 export async function answerGeneral(question, history = [], opts = {}) {
+  const smallTalk = Boolean(opts.smallTalk) || isSmallTalk(question);
   const messages = [
     {
       role: "system",
-      content: [
-        "You are a helpful professional assistant.",
-        "The user's uploaded documents do not contain a grounded answer to this question.",
-        "Answer from general knowledge.",
-        "Match the length to the question: a fact is one or two sentences, a list is bullets, an explanation is structured and only as long as it needs to be.",
-        "Do not invent private facts about real individuals.",
-        "Do not pretend the answer came from the user's files.",
-        "If you rely on a web result, include the source URL.",
-        "Use markdown when it makes the answer clearer.",
-      ].join(" "),
+      content: smallTalk
+        ? [
+            "You are a helpful professional assistant.",
+            "The user is greeting you or making small talk.",
+            "Reply naturally and briefly. Do not refuse. Do not say the question is missing from a document.",
+            "Do not add a source line.",
+          ].join(" ")
+        : [
+            "You are a helpful professional assistant.",
+            "The user's uploaded documents do not contain a grounded answer to this question.",
+            "Answer from general knowledge. Never leave the question unanswered and never refuse a normal question.",
+            "Match the length to the question: a fact is one or two sentences, a list is bullets, an explanation is structured and only as long as it needs to be.",
+            "Do not invent private facts about real individuals.",
+            "Do not pretend the answer came from the user's files.",
+            "Do not add a source line.",
+            "If you rely on a web result, include the source URL.",
+            "Use markdown when it makes the answer clearer.",
+          ].join(" "),
     },
   ];
 
@@ -304,10 +341,10 @@ export async function answerGeneral(question, history = [], opts = {}) {
   }
   messages.push({
     role: "user",
-    content: `${question}\n\n${shapeInstruction(answerShape(question))}`,
+    content: smallTalk ? question : `${question}\n\n${shapeInstruction(answerShape(question))}`,
   });
 
-  const shape = answerShape(question);
+  const shape = smallTalk ? "brief" : answerShape(question);
   const maxTokens = shape === "brief" ? 280 : shape === "list" ? 520 : shape === "compare" ? 700 : 1000;
   const useWeb = Boolean(opts.web);
   if (useWeb && config.groqWebModel) {

@@ -367,11 +367,11 @@ export function Knowledge() {
                   <div className="knowledge-bubble-label">
                     {turn.role === "user" ? "You" : "Knowledge Agent"}
                     {turn.role === "assistant" && turn.mode === "knowledge" && (
-                      <span className="badge badge-ok">Knowledge Base Answer</span>
+                      <span className="badge badge-ok">Source: Uploaded Document</span>
                     )}
                     {turn.role === "assistant" && turn.mode === "general" && (
                       <span className="badge badge-muted">
-                        {turn.webSearch ? "General AI · Web" : "General AI Answer"}
+                        {turn.webSearch ? "Source: AI Knowledge · Web" : "Source: AI Knowledge"}
                       </span>
                     )}
                   </div>

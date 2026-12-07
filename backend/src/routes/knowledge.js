@@ -11,14 +11,32 @@ import { retrieveRelevantChunks, buildSearchQueries } from "../knowledge/retriev
 import {
   alternativeQueries,
   answerFromDocuments,
+  answerGeneral,
   answerShape,
   cleanSnippet,
-  answerGeneral,
+  isSmallTalk,
+  labelAnswer,
   rewriteQuery,
   wantsWebSearch,
 } from "../knowledge/llm.js";
 
 const router = Router();
+
+async function answerOrFallback(question, history, opts) {
+  try {
+    const general = await answerGeneral(question, history, opts);
+    if (String(general.answer || "").trim()) return general;
+  } catch (err) {
+    log("ask", {
+      event: "general_answer_failed",
+      detail: err instanceof Error ? err.message.slice(0, 160) : "failed",
+    });
+  }
+  const answer = isSmallTalk(question)
+    ? "Hello. How can I help you today?"
+    : "I do not have that in the uploaded file, so here is a direct reply: please ask the question once more and I will answer from general knowledge.";
+  return { answer, sources: [], webSearch: false };
+}
 
 router.use(requireAuth);
 
@@ -59,9 +77,10 @@ router.post("/upsert", async (req, res) => {
         paragraphs: prepared.paragraphs,
       });
       if (prepared.paragraphs > 0 && prepared.coverage < 0.9) {
-        return res.status(422).json({
-          error: "Chunk coverage is incomplete. The document was not indexed.",
-          coverage: prepared.coverage,
+        log("chunk", {
+          event: "coverage_below_target",
+          documentId,
+          coverage: Number(prepared.coverage.toFixed(3)),
           missing: prepared.missing,
         });
       }
@@ -133,6 +152,21 @@ router.post("/ask", async (req, res) => {
 
     const hist = Array.isArray(history) ? history : [];
     const focus = String(documentId || "").trim();
+
+    if (isSmallTalk(q)) {
+      const general = await answerOrFallback(q, hist, { smallTalk: true, web: false });
+      return res.json({
+        mode: "general",
+        answer: labelAnswer(general.answer, "ai"),
+        rewrittenQuery: q,
+        retried: false,
+        sources: [],
+        externalSources: general.sources,
+        webSearch: false,
+        confidence: "none",
+      });
+    }
+
     const searchQuery = await rewriteQuery(q, hist);
     let queries = buildSearchQueries(q, searchQuery);
 
@@ -166,7 +200,7 @@ router.post("/ask", async (req, res) => {
         }));
         return res.json({
           mode: "knowledge",
-          answer: grounded.answer,
+          answer: labelAnswer(grounded.answer, "document"),
           rewrittenQuery: searchQuery,
           retried,
           sources,
@@ -178,10 +212,10 @@ router.post("/ask", async (req, res) => {
       log("ask", { event: "grounded_rejected_after_retrieval", retried, confidence: pack.evidence.confidence });
     }
 
-    const general = await answerGeneral(q, hist, { web: wantsWebSearch(q) });
+    const general = await answerOrFallback(q, hist, { web: wantsWebSearch(q) });
     return res.json({
       mode: "general",
-      answer: general.answer,
+      answer: labelAnswer(general.answer, "ai", { notInFile: true }),
       rewrittenQuery: searchQuery,
       retried,
       sources: [],

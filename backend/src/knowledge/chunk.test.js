@@ -77,6 +77,29 @@ test("overlap keeps the tail of the previous window", () => {
   assert.ok(firstTail.some((word) => result.chunks[1].text.includes(word)));
 });
 
+test("heading-only lines are kept and the last paragraph is still chunked", () => {
+  const sections = ["# Objectives\n\nIncrease retention by coaching the sales team."];
+  sections.push("# Deliverables\n");
+  sections.push("# Timeline\n\nPhase one ends in June after the pilot review.");
+  const pages = [
+    `Page 1:\n${sections.join("\n")}`,
+    ...Array.from({ length: 30 }, (_, i) => {
+      return `Page ${i + 2}:\nUnique fact ${i} about the Nexora handbook stays in the extracted text.`;
+    }),
+  ];
+  const text = pages.join("\n\n");
+  const result = chunkDocument(text, { chunkTokens: 70, overlapTokens: 16, minChunkTokens: 8 });
+  const blob = result.chunks.map((chunk) => chunk.text).join("\n");
+  assert.ok(blob.includes("Deliverables"), "heading-only section was dropped");
+  assert.ok(blob.includes("Increase retention"));
+  assert.ok(blob.includes("Phase one ends in June"));
+  assert.ok(blob.includes("Unique fact 0"));
+  assert.ok(blob.includes("Unique fact 29"));
+  assert.ok(result.chunks.length > 10, `expected many chunks, got ${result.chunks.length}`);
+  assert.ok(result.coverage >= 0.9, `coverage ${result.coverage}`);
+  assert.ok(result.chunks.every((chunk) => chunk.id && Number.isInteger(chunk.index)));
+});
+
 test("coverage check catches a dropped section", () => {
   const result = chunkDocument(handbook);
   const dropped = result.chunks.filter((c) => !/Ayesha Khan/.test(c.text));
