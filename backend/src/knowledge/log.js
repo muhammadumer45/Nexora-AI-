@@ -1,3 +1,6 @@
+/*
+ * Structured stage logging for the knowledge pipeline.
+ */
 /** Stage logs for ingestion and retrieval. Never log secrets or document bodies. */
 export function log(stage, fields = {}) {
   const safe = {};

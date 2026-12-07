@@ -1,14 +1,20 @@
+/*
+ * Keyword leg of retrieval: Supabase full-text search over stored chunks,
+ * so exact terms and numbers surface even when dense search misses them.
+ */
 import { createClient } from "@supabase/supabase-js";
 import { config } from "../config.js";
 import { log } from "./log.js";
 import { lexicalScore } from "./scoring.js";
 
+// Strict UUID check, so only real company ids reach the search function.
 function isUuid(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     String(value || ""),
   );
 }
 
+// Convert one Supabase row into the hit shape used by retrieval.
 function mapRow(row, question) {
   const docs = row.knowledge_documents || row.document;
   const name = Array.isArray(docs) ? docs[0]?.name : docs?.name;

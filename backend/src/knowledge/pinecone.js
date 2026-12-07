@@ -3,8 +3,13 @@ import { log } from "./log.js";
 import { parseChunkText, wrapChunkText, chunkVectorId } from "./metadata.js";
 import { withRetry } from "./retry.js";
 
+// Pinecone is used through its REST API (no Pinecone SDK): one index,
+// one namespace per company (co_<companyId>), documents upserted as
+// records with an embedded chunk_text field.
 const API_VERSION = "2026-07";
 
+// Namespace isolates one company's documents from every other company.
+// Lowercased, non-alphanumeric chars become "_", capped at 64 chars.
 export function namespaceFor(companyId) {
   const raw = String(companyId || "local")
     .toLowerCase()
@@ -12,16 +17,22 @@ export function namespaceFor(companyId) {
   return `co_${raw}`.slice(0, 64);
 }
 
+// A 404 "namespace not found" means the company has no indexed docs
+// yet, not a real error: callers treat it as an empty result.
 function isNamespaceMissing(err) {
   const msg = err instanceof Error ? err.message : String(err);
   return /\(404\)/.test(msg) && /namespace not found/i.test(msg);
 }
 
+// A 400 about unknown fields means this index does not accept the
+// metadata columns, so callers retry with text-only records.
 function isSchemaError(err) {
   const msg = err instanceof Error ? err.message : String(err);
   return /\(400\)/.test(msg) && /schema|unknown|field|property|extra|not defined|unrecognized/i.test(msg);
 }
 
+// One authenticated Pinecone request. Non-2xx responses become an Error
+// carrying the status, body and any retry-after header.
 async function pineconeFetch(url, init, timeoutMs = 30000) {
   const key = config.pineconeApiKey;
   if (!key) throw new Error("Missing PINECONE_API_KEY");
@@ -48,10 +59,14 @@ async function pineconeFetch(url, init, timeoutMs = 30000) {
   return res;
 }
 
+// Same as pineconeFetch, with up to 3 retries for transient failures.
 async function pineconeCall(url, init, timeoutMs) {
   return withRetry(() => pineconeFetch(url, init, timeoutMs), { retries: 3, baseMs: 500 });
 }
 
+// Delete a document's vectors before re-indexing it, in batches of 100.
+// Missing namespaces and missing ids are skipped quietly; the count
+// falls back to 400 ids when the old chunk count is unknown.
 export async function deleteDocumentVectors(companyId, documentId, chunkCount = 0) {
   const host = config.pineconeIndexHost;
   const ns = encodeURIComponent(namespaceFor(companyId));
@@ -84,6 +99,9 @@ export async function deleteDocumentVectors(companyId, documentId, chunkCount = 
   }
 }
 
+// Build one Pinecone record: id "<documentId>_<index>", title, the
+// chunk text (with its metadata header, max 20000 chars) and, when the
+// index accepts them, the filterable metadata columns.
 function toRecord(input, chunk, includeMetadata) {
   const body = wrapChunkText(
     {
@@ -114,6 +132,8 @@ function toRecord(input, chunk, includeMetadata) {
   };
 }
 
+// Walk any shape of Pinecone fetch response and collect the ids that
+// were actually found, so verification works across API shapes.
 function collectIds(json, wanted) {
   const found = new Set();
   const want = new Set(wanted);
@@ -138,6 +158,9 @@ function collectIds(json, wanted) {
   return [...found];
 }
 
+// Fetch records by id, trying the records endpoint first and the
+// documents/fetch endpoint second. Returns unsupported=true when
+// neither shape works, instead of failing the whole verification.
 async function fetchIds(companyId, ids) {
   const host = config.pineconeIndexHost;
   const ns = encodeURIComponent(namespaceFor(companyId));
@@ -172,6 +195,8 @@ async function fetchIds(companyId, ids) {
   return { ids: [], unsupported: true };
 }
 
+// Spot-check the first, middle and last chunk by searching for them.
+// Used when a full fetch lags right after an upsert.
 async function sampleVerify(companyId, documentId, count) {
   const probes = [...new Set([0, Math.floor((count - 1) / 2), count - 1])].filter((n) => n >= 0);
   let matched = 0;
@@ -198,6 +223,9 @@ export function decideVerification({ count, found, unsupported, sampleMatched, s
   return { verified: confirmed, verification: "partial" };
 }
 
+// Confirm every chunk is really indexed: fetch all ids up to 4 times
+// (1.2s apart), then fall back to the sample check. A "partial"
+// result throws, so the document is never marked ready on a guess.
 export async function verifyIndexedChunks(companyId, documentId, count) {
   if (!count) return { verified: 0, verification: "full" };
   const ids = Array.from({ length: count }, (_, i) => chunkVectorId(documentId, i));
@@ -255,6 +283,10 @@ export async function verifyIndexedChunks(companyId, documentId, count) {
   return decision;
 }
 
+// Re-index one document: delete its old vectors, upsert the new chunks
+// in batches of 20, then verify. If the index rejects the metadata
+// columns, the whole batch is retried text-only; if a batch is too
+// large, it is retried one chunk at a time.
 export async function upsertDocumentChunks(input) {
   const chunks = input.chunks || [];
   if (!chunks.length) return { upserted: 0, verified: 0, verification: "full" };
@@ -309,11 +341,15 @@ export async function upsertDocumentChunks(input) {
   return { upserted, ...verification, metadataFields: includeMetadata };
 }
 
+// A 400/413 about size or limits means the batch can be split up and
+// retried chunk by chunk instead of failing the upload.
 function isRetryableBatch(err) {
   const msg = err instanceof Error ? err.message : String(err);
   return /\(413\)|\(400\)/.test(msg) && /limit|large|batch|size/i.test(msg);
 }
 
+// Turn one Pinecone search match into a plain chunk object: document
+// id, file name, text, page, chunk index, section heading and score.
 function mapHit(match) {
   const parsed = parseChunkText(match.chunk_text || match.text || "");
   const id = String(match._id || match.id || "");
@@ -330,11 +366,15 @@ function mapHit(match) {
   };
 }
 
+// Semantic search over chunk_text (top_k, capped at 50). With a
+// documentId it first tries a metadata filter, then filters the
+// unfiltered results by id prefix. A missing namespace returns [].
 export async function searchDocuments(companyId, query, topK = config.ragCandidateK, documentId = "") {
   const host = config.pineconeIndexHost;
   const ns = encodeURIComponent(namespaceFor(companyId));
   const k = Math.max(1, Math.min(Number(topK) || 12, 50));
 
+  // One search request: embed the query against chunk_text and map the matches.
   async function run(filter, fields) {
     const body = {
       top_k: k,
@@ -361,6 +401,7 @@ export async function searchDocuments(companyId, query, topK = config.ragCandida
   ];
   const baseFields = ["title", "chunk_text"];
 
+  // Retry with only title + chunk_text when the index rejects the extra fields.
   async function runSafe(filter) {
     try {
       return await run(filter, richFields);

@@ -1,14 +1,22 @@
+/*
+ * LLM calls (Groq): rewrite follow-ups into standalone queries, answer from
+ * retrieved excerpts, and fall back to general knowledge or web search.
+ */
 import { config } from "../config.js";
 import { log } from "./log.js";
 import { withRetry } from "./retry.js";
 
 const NOT_IN_DOCS = "NOT_IN_DOCUMENTS";
 
+// Shorten text to max chars with an ellipsis, so prompts stay in budget.
 function clip(text, max) {
   const value = String(text || "").trim();
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+// One Groq chat-completion call (default model openai/gpt-oss-20b).
+// Retries transient failures, times out after 45s, and pulls any web
+// source URLs out of the reply for the UI to show.
 async function chatComplete(messages, opts = {}) {
   const key = config.groqApiKey;
   if (!key) throw new Error("Missing GROQ_API_KEY");
@@ -47,6 +55,8 @@ async function chatComplete(messages, opts = {}) {
   return { text, sources, raw: message };
 }
 
+// Collect up to 6 unique http(s) URLs from the answer text and the
+// model's tool output. Used only when a web-search model answered.
 function extractWebSources(message, text) {
   const sources = [];
   const seen = new Set();
@@ -65,6 +75,9 @@ function extractWebSources(message, text) {
   return sources.slice(0, 6);
 }
 
+// Turn a follow-up question into a standalone search query using the
+// last 6 chat turns (pronouns like "it" become the real subject).
+// On any error, the original question is used unchanged.
 export async function rewriteQuery(question, history = []) {
   const recent = (history || []).slice(-6);
   if (!recent.length) return question;
@@ -103,6 +116,9 @@ export async function rewriteQuery(question, history = []) {
   }
 }
 
+// Ask the model for up to 2 differently-worded search queries. These
+// are only used for a second retrieval attempt when the first one
+// found too little evidence.
 export async function alternativeQueries(question, rewritten) {
   try {
     const { text } = await chatComplete(
@@ -179,6 +195,9 @@ export function answerShape(question) {
   return "detail";
 }
 
+// The prompt instruction that matches the answer shape: brief answers
+// stay 1-2 sentences, lists use bullets, comparisons open with the
+// difference, detailed answers stay structured and short.
 function shapeInstruction(shape) {
   switch (shape) {
     case "brief":
@@ -214,6 +233,8 @@ function shapeInstruction(shape) {
   }
 }
 
+// Clean extracted document text for the prompt: drop internal [[kb]]
+// markers, long underscore lines and extra blank space.
 function readableText(text) {
   return String(text || "")
     .replace(/\[\[kb\]\][\s\S]*?\[\[\/kb\]\]/g, " ")
@@ -224,6 +245,8 @@ function readableText(text) {
     .trim();
 }
 
+// Pick one readable sentence (40-180 chars) from a chunk to show as
+// the source preview in the UI, capped at 160 chars.
 export function cleanSnippet(text) {
   const value = readableText(text)
     .replace(/#{1,6}\s*/g, " ")
@@ -237,6 +260,8 @@ export function cleanSnippet(text) {
   return `${picked.slice(0, 157).trim()}…`;
 }
 
+// Tidy a model answer: strip [1]-style citation markers (the UI shows
+// sources itself) and collapse extra spacing.
 function polishAnswer(text) {
   return String(text || "")
     .replace(/\s*\[(\d+)\]/g, "")
@@ -245,6 +270,10 @@ function polishAnswer(text) {
     .trim();
 }
 
+// Answer using ONLY the retrieved excerpts. The model must reply with
+// the exact marker NOT_IN_DOCUMENTS when the excerpts do not contain
+// the answer; that is treated as "not found" so the general-knowledge
+// fallback can take over instead of inventing facts.
 export async function answerFromDocuments(question, excerpts, history = []) {
   if (!excerpts?.length) return { found: false, answer: "" };
 
@@ -299,6 +328,9 @@ export async function answerFromDocuments(question, excerpts, history = []) {
   return { found: true, answer };
 }
 
+// Web search is used when the setting forces it on, or in "auto" mode
+// when the question asks about something current (latest, today, CEO,
+// price, news, ...). Off means never.
 export function wantsWebSearch(question) {
   const mode = String(config.groqWebSearch || "auto").toLowerCase();
   if (mode === "off" || mode === "false") return false;
@@ -308,6 +340,10 @@ export function wantsWebSearch(question) {
   );
 }
 
+// General-knowledge answer for questions the documents cannot answer.
+// Small talk gets a short natural reply; anything else is answered
+// from general knowledge, never refused, and never pretended to come
+// from the user's files. Tries the web-search model first when asked.
 export async function answerGeneral(question, history = [], opts = {}) {
   const smallTalk = Boolean(opts.smallTalk) || isSmallTalk(question);
   const messages = [

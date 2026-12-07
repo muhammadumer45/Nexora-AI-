@@ -1,6 +1,11 @@
+/*
+ * Chunk metadata is embedded in the chunk text itself ([[kb]] header),
+ * because the Pinecone index schema only stores title + chunk_text.
+ */
 const OPEN = "[[kb]]";
 const CLOSE = "[[/kb]]";
 
+// One metadata value on a single line: newlines become spaces.
 function field(value) {
   return String(value ?? "")
     .replace(/[\r\n]+/g, " ")
@@ -25,6 +30,7 @@ export function wrapChunkText(meta, body) {
   return lines.join("\n");
 }
 
+// Split a stored chunk back into its metadata header and body text.
 export function parseChunkText(raw) {
   const text = String(raw || "");
   const match = text.match(/^\[\[kb\]\]\n([\s\S]*?)\n\[\[\/kb\]\]\n*([\s\S]*)$/);
@@ -64,6 +70,7 @@ export function parseChunkText(raw) {
   };
 }
 
+// Vector id for a chunk: "<documentId>_<index>".
 export function chunkVectorId(documentId, index) {
   return `${documentId}_${index}`;
 }
