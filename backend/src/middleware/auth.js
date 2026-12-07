@@ -1,6 +1,10 @@
+/*
+ * Auth middleware: every knowledge route needs a valid Supabase token.
+ */
 import { createClient } from "@supabase/supabase-js";
 import { config } from "../config.js";
 
+// Supabase client that calls the API as the bearer of this token.
 function supabaseForToken(token) {
   return createClient(config.supabaseUrl, config.supabaseAnonKey, {
     global: { headers: { Authorization: `Bearer ${token}` } },
