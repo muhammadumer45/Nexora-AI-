@@ -1,3 +1,7 @@
+/*
+ * Knowledge API routes: upload/index a document, ask a question against the
+ * indexed documents, and delete a document's vectors. All routes need auth.
+ */
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { assertKnowledgeConfig, config } from "../config.js";
@@ -22,6 +26,7 @@ import {
 
 const router = Router();
 
+// Answer from general knowledge; if that fails, return a fixed fallback message.
 async function answerOrFallback(question, history, opts) {
   try {
     const general = await answerGeneral(question, history, opts);
@@ -40,6 +45,7 @@ async function answerOrFallback(question, history, opts) {
 
 router.use(requireAuth);
 
+// Clean up client-supplied chunks: coerce indexes/pages and drop empty text.
 function normalizeClientChunks(chunks) {
   return chunks
     .map((chunk, i) => ({
@@ -52,6 +58,7 @@ function normalizeClientChunks(chunks) {
     .filter((chunk) => chunk.text.length > 0);
 }
 
+// POST /upsert — chunk an uploaded document (or take client chunks) and index it in Pinecone.
 router.post("/upsert", async (req, res) => {
   try {
     assertKnowledgeConfig();
@@ -61,6 +68,7 @@ router.post("/upsert", async (req, res) => {
       return res.status(400).json({ error: "companyId, documentId, and fileName are required." });
     }
 
+    // Long text is chunked here; short text must come with pre-split chunks.
     const source = String(text || "").trim();
     let prepared;
     if (source.length >= 20) {
@@ -109,6 +117,7 @@ router.post("/upsert", async (req, res) => {
       chunks: prepared.chunks,
     });
 
+    // Refuse to mark the document ready when verification only partly succeeded.
     if ((indexed.verified || 0) < prepared.chunks.length && indexed.verification === "partial") {
       return res.status(502).json({
         error: `Only ${indexed.verified} of ${prepared.chunks.length} chunks were verified. The document was not marked ready.`,
@@ -142,6 +151,7 @@ router.post("/upsert", async (req, res) => {
   }
 });
 
+// POST /ask — retrieve evidence and answer; fall back to general knowledge when it is weak.
 router.post("/ask", async (req, res) => {
   try {
     assertKnowledgeConfig();
@@ -175,6 +185,7 @@ router.post("/ask", async (req, res) => {
       documentId: focus,
     };
 
+    // Weak evidence: try again with alternative queries before giving up.
     let pack = await retrieveRelevantChunks(String(companyId), q, queries, retrieveOptions);
     let retried = false;
     if (!pack.evidence.sufficient) {
@@ -186,6 +197,7 @@ router.post("/ask", async (req, res) => {
       }
     }
 
+    // Strong evidence: answer from the documents and cite the top chunks.
     if (pack.evidence.sufficient && pack.context.length) {
       const grounded = await answerFromDocuments(q, pack.context, hist);
       if (grounded.found) {
@@ -231,6 +243,7 @@ router.post("/ask", async (req, res) => {
   }
 });
 
+// DELETE /documents/:documentId — remove a document's vectors from Pinecone.
 router.delete("/documents/:documentId", async (req, res) => {
   try {
     assertKnowledgeConfig();
