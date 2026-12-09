@@ -86,7 +86,3 @@ Create a free key at https://console.groq.com/keys and set `GROQ_API_KEY` in `ba
 - Sparse+dense hybrid vectors need an index built for sparse search. This deployment combines dense Pinecone search with Supabase keyword search and a lexical overlap score.
 - OCR uses Tesseract (`eng`) in the browser for PDF pages with almost no text. It does not add a cloud OCR key.
 - `npm run eval` is an offline fixture. It is not a claim of 99.99% accuracy on live documents.
-## Team Members
-- **Abdul Moeed** (`@AbdulMoeed718`)
-- **Muhammad Umer Hassan** (`@muhammadumer45`)
-- **Husnain Sattar** (`@husnainnnn`)
